@@ -57,7 +57,17 @@ _QUOTA_CODES = frozenset({"insufficient_quota", "usage_not_included", "quota_exc
 # which is a worse failure than the one this predicate exists to fix.
 _MESSAGE_CLASSIFIED_CODES = frozenset({"upstream_error"})
 _TRANSIENT_CODES = frozenset(
-    {"server_error", "upstream_error", "stream_incomplete", "overloaded_error", "server_is_overloaded"}
+    {
+        "server_error",
+        "upstream_error",
+        "stream_incomplete",
+        "overloaded_error",
+        "server_is_overloaded",
+        # 429 "Codex is at capacity, please try again later": a short per-account
+        # throttle, not a usage-window limit, so fail over without marking the
+        # account rate-limited.
+        "turn_rate_limit_exceeded",
+    }
 )
 _MODEL_CAPACITY_MESSAGE_MARKERS = ("selected model is at capacity",)
 _SAFETY_BLOCK_MESSAGE_PREFIX = "This request was blocked by our safety systems."
