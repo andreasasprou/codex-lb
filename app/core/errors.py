@@ -260,6 +260,57 @@ def sanitize_public_error_detail(error: Mapping[str, JsonValue]) -> dict[str, Js
     return normalized
 
 
+# Codex CLI retries a model-capacity failure (``server_is_overloaded``,
+# ``policy_capacity_unavailable``) and a non-quota HTTP 429 only when the
+# failure says when to retry; without that advice it fails the turn at once.
+# Module constant on purpose, like ``BURST_SURFACE_RETRY_AFTER_SECONDS`` and
+# ``LOCAL_OVERLOAD_RETRY_AFTER_SECONDS``: the Settings ratchet is full and this
+# is a transport invariant, not an operator knob.
+CLIENT_RETRY_AFTER_SECONDS = 5
+_SERVER_DIRECTED_RETRY_CODES = frozenset({"server_is_overloaded", "policy_capacity_unavailable"})
+_SPENT_LIMIT_CODES = frozenset({"usage_limit_reached", "usage_not_included", "insufficient_quota", "quota_exceeded"})
+
+
+def needs_client_retry_hint(error: Mapping[str, JsonValue], *, status_code: int | None = None) -> bool:
+    """True when Codex retries this surfaced failure only if it names a retry delay.
+
+    A spent usage limit or quota is excluded even as a 429: a few seconds cannot
+    serve it, and the usage-limit envelope already carries ``resets_at``.
+    """
+    if error.get("code") in _SERVER_DIRECTED_RETRY_CODES:
+        return True
+    if status_code != 429:
+        return False
+    message = error.get("message")
+    return not (
+        error.get("code") in _SPENT_LIMIT_CODES
+        or error.get("type") in _SPENT_LIMIT_CODES
+        or is_upstream_usage_limit_message(message if isinstance(message, str) else None)
+    )
+
+
+def with_client_retry_hint(
+    error: Mapping[str, JsonValue],
+    *,
+    status_code: int | None = None,
+) -> dict[str, JsonValue]:
+    """Copy a streamed error detail, adding the ``headers.retry-after`` Codex reads.
+
+    A terminal ``response.failed`` or ``error`` event has no HTTP headers, so
+    Codex reads retry advice from ``error.headers``, the field upstream itself
+    uses. A ``retry-after`` that upstream already sent is kept unchanged.
+    """
+    copied = dict(error)
+    headers = error.get("headers")
+    existing_headers = headers if isinstance(headers, dict) else {}
+    if any(name.lower() == "retry-after" for name in existing_headers):
+        return copied
+    if not needs_client_retry_hint(error, status_code=status_code):
+        return copied
+    copied["headers"] = {**existing_headers, "retry-after": str(CLIENT_RETRY_AFTER_SECONDS)}
+    return copied
+
+
 def is_previous_response_not_found_error(
     *,
     code: str | None,

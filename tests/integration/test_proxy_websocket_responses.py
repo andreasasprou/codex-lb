@@ -14336,6 +14336,30 @@ def test_backend_responses_websocket_sequenced_accepted_capacity_error_is_not_re
     assert recovered_upstream.sent_text == []
 
 
+def test_backend_responses_websocket_surfaced_capacity_error_tells_codex_when_to_retry(
+    app_instance,
+    monkeypatch,
+):
+    """Codex CLI retries a surfaced ``server_is_overloaded`` inside the turn only
+    when the event carries ``error.headers.retry-after``; without it the turn
+    fails at once."""
+    first_upstream = _sequenced_accepted_capacity_failure_upstream("resp_ws_capacity_retry_hint")
+    recovered_upstream = _recovered_upstream("resp_ws_capacity_retry_hint_unused")
+    failover = _TwoAccountWebSocketFailover(first_upstream, recovered_upstream)
+    failover.install(monkeypatch)
+
+    events, disconnect = failover.run(app_instance)
+
+    assert disconnect is None, f"unexpected disconnect code={disconnect.code}"
+    assert events[-1]["type"] == "error"
+    assert events[-1]["error"] == {
+        "type": "service_unavailable_error",
+        "code": "server_is_overloaded",
+        "message": "Our servers are currently overloaded. Please try again later.",
+        "headers": {"retry-after": "5"},
+    }
+
+
 def test_backend_responses_websocket_sequenced_accepted_abrupt_close_fails_closed_without_replay(
     app_instance,
     monkeypatch,

@@ -96,17 +96,20 @@ from app.core.config.settings import get_settings
 from app.core.config.settings_cache import get_settings_cache
 from app.core.crypto import TokenEncryptor
 from app.core.errors import (
+    CLIENT_RETRY_AFTER_SECONDS,
     HTTP_BRIDGE_EVENTLESS_TIMEOUT_CODE,
     PREVIOUS_RESPONSE_STREAM_INCOMPLETE_MESSAGE,
     SYNTHETIC_TRANSPORT_FAILURE_MARKER,
     OpenAIErrorEnvelope,
     OpenAIErrorParam,
     is_previous_response_not_found_public_shape,
+    needs_client_retry_hint,
     normalize_public_error_param,
     openai_error,
     response_failed_event,
     sanitize_public_error_detail,
     synthetic_transport_failure_event,
+    with_client_retry_hint,
 )
 from app.core.exceptions import (
     ProxyAuthError,
@@ -8390,6 +8393,13 @@ def _logged_error_json_response(
     effective_headers = dict(headers or {})
     if status_code == 429 and is_local_overload_error_code(code):
         effective_headers = merge_retry_after_headers(effective_headers)
+    else:
+        error_detail = public_content.get("error") if isinstance(public_content, Mapping) else None
+        if is_json_mapping(error_detail) and needs_client_retry_hint(error_detail, status_code=status_code):
+            # An upstream ``Retry-After`` the caller already copied is kept.
+            effective_headers = merge_retry_after_headers(
+                effective_headers, retry_after=str(CLIENT_RETRY_AFTER_SECONDS)
+            )
     log_error_response(
         logger,
         request,
@@ -9696,7 +9706,11 @@ def _sanitize_public_stream_error_payload(payload: dict[str, JsonValue]) -> dict
         normalized = payload
         error_value = payload.get("error")
         if is_json_mapping(error_value):
-            sanitized_error = sanitize_public_error_detail(error_value)
+            status = payload.get("status")
+            sanitized_error = with_client_retry_hint(
+                sanitize_public_error_detail(error_value),
+                status_code=status if isinstance(status, int) else None,
+            )
             if sanitized_error != error_value:
                 normalized = dict(normalized)
                 normalized["error"] = sanitized_error
@@ -9718,7 +9732,7 @@ def _sanitize_public_stream_error_payload(payload: dict[str, JsonValue]) -> dict
     if is_json_mapping(response_value):
         error_value = response_value.get("error")
         if is_json_mapping(error_value):
-            sanitized_error = sanitize_public_error_detail(error_value)
+            sanitized_error = with_client_retry_hint(sanitize_public_error_detail(error_value))
             if sanitized_error != error_value:
                 normalized_response = dict(response_value)
                 normalized_response["error"] = sanitized_error

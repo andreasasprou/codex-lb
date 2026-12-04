@@ -18805,6 +18805,52 @@ async def test_backend_responses_http_bridge_accepted_capacity_replay_failure_su
 
 
 @pytest.mark.asyncio
+async def test_backend_responses_http_bridge_surfaced_capacity_error_tells_codex_when_to_retry(
+    async_client,
+    monkeypatch,
+):
+    """Once the bridge gives up on a capacity failure, the surfaced terminal
+    carries ``error.headers.retry-after``: Codex CLI retries
+    ``server_is_overloaded`` inside the turn only when it names a delay."""
+    _install_bridge_settings(monkeypatch, enabled=True)
+    first_account_id = await _import_account(
+        async_client,
+        "acc_http_bridge_capacity_hint_a",
+        "http-bridge-capacity-hint-a@example.com",
+    )
+    second_account_id = await _import_account(
+        async_client,
+        "acc_http_bridge_capacity_hint_b",
+        "http-bridge-capacity-hint-b@example.com",
+    )
+    _install_two_account_bridge_failover(
+        monkeypatch,
+        first_account=await _get_account(first_account_id),
+        second_account=await _get_account(second_account_id),
+        upstreams=[
+            _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(),
+            _AcceptedOutputFreeCapacityErrorUpstreamWebSocket(),
+        ],
+    )
+
+    events = await _collect_sse_events(
+        async_client,
+        "/backend-api/codex/responses",
+        json_body={
+            "model": "gpt-5.1",
+            "instructions": "Return exactly OK.",
+            "input": "capacity-retry-hint",
+            "prompt_cache_key": "capacity-retry-hint-key",
+            "stream": True,
+        },
+    )
+
+    assert events[-1]["type"] == "error"
+    assert events[-1]["error"]["code"] == "server_is_overloaded"
+    assert events[-1]["error"]["headers"] == {"retry-after": "5"}
+
+
+@pytest.mark.asyncio
 async def test_v1_responses_http_bridge_retries_accepted_output_free_capacity_error_within_one_lifecycle(
     async_client,
     monkeypatch,

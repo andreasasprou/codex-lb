@@ -54,6 +54,7 @@ from app.core.errors import (
     previous_response_stream_incomplete_error,
     response_failed_event,
     sanitize_public_error_detail,
+    with_client_retry_hint,
 )
 from app.core.exceptions import AppError
 from app.core.openai.models import OpenAIEvent
@@ -1398,7 +1399,11 @@ def _sanitize_public_websocket_event_payload(
     if event_type in {"error", "response.failed"}:
         error_value = payload.get("error")
         if isinstance(error_value, dict):
-            sanitized_error = sanitize_public_error_detail(error_value)
+            status = payload.get("status")
+            sanitized_error = with_client_retry_hint(
+                sanitize_public_error_detail(error_value),
+                status_code=status if isinstance(status, int) else None,
+            )
             if sanitized_error != error_value:
                 normalized = dict(normalized)
                 normalized["error"] = sanitized_error
@@ -1416,7 +1421,7 @@ def _sanitize_public_websocket_event_payload(
     if isinstance(response_value, dict):
         error_value = response_value.get("error")
         if isinstance(error_value, dict):
-            sanitized_error = sanitize_public_error_detail(error_value)
+            sanitized_error = with_client_retry_hint(sanitize_public_error_detail(error_value))
             if sanitized_error != error_value:
                 normalized_response = dict(response_value)
                 normalized_response["error"] = sanitized_error
@@ -2320,7 +2325,10 @@ def _wrapped_websocket_error_event(
             payload = previous_response_stream_incomplete_error()
     error_payload = cast(
         JsonValue,
-        sanitize_public_error_detail(cast(Mapping[str, JsonValue], payload["error"])),
+        with_client_retry_hint(
+            sanitize_public_error_detail(cast(Mapping[str, JsonValue], payload["error"])),
+            status_code=status_code,
+        ),
     )
     event: dict[str, JsonValue] = {
         "type": "error",

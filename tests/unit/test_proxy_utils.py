@@ -53994,6 +53994,13 @@ def _accepted_capacity_error_payload(
     }
 
 
+def _with_codex_retry_advice(upstream_text: str) -> str:
+    """The surfaced capacity ``error`` event, plus the retry advice Codex CLI reads."""
+    payload = json.loads(upstream_text)
+    payload["error"]["headers"] = {"retry-after": "5"}
+    return json.dumps(payload, separators=(",", ":"))
+
+
 @pytest.mark.parametrize(
     ("code", "message", "payload_response_id", "expected"),
     [
@@ -54429,7 +54436,8 @@ async def test_process_upstream_websocket_text_forwards_sequenced_accepted_capac
     requirement "Direct WebSocket replay never mixes numeric response
     sequences" (scenario "Sequenced retryable terminal event is not replayed")
     applies to the accepted capacity terminal too: it is finalized and
-    surfaced unchanged, with no reconnect and no replay staged."""
+    surfaced with only Codex retry advice added, with no reconnect and no
+    replay staged."""
     request_logs = _RequestLogsRecorder()
     service = proxy_service.ProxyService(_repo_factory(request_logs))
     finalize_request_state = AsyncMock()
@@ -54456,7 +54464,7 @@ async def test_process_upstream_websocket_text_forwards_sequenced_accepted_capac
         response_create_gate=asyncio.Semaphore(1),
     )
 
-    assert downstream_text == upstream_text
+    assert downstream_text == _with_codex_retry_advice(upstream_text)
     finalize_request_state.assert_awaited_once()
     handle_stream_error.assert_not_awaited()
     assert upstream_control.reconnect_requested is False
@@ -54574,7 +54582,7 @@ async def test_process_upstream_websocket_text_refuses_accepted_replay_after_a_t
         response_create_gate=race.response_create_gate,
     )
 
-    assert downstream_text == upstream_text
+    assert downstream_text == _with_codex_retry_advice(upstream_text)
     race.assert_accepted_replay_refused()
     finalize_request_state.assert_awaited_once()
     assert finalize_request_state.await_args is not None
@@ -54624,7 +54632,7 @@ async def test_process_and_forward_upstream_websocket_text_keeps_the_socket_for_
 
     assert should_stop_reader is False
     upstream_close.assert_not_awaited()
-    assert downstream.sent_text == [text]
+    assert downstream.sent_text == [_with_codex_retry_advice(text)]
     race.assert_accepted_replay_refused()
     finalize_request_state.assert_awaited_once()
 
