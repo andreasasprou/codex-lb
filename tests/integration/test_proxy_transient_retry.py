@@ -1106,6 +1106,49 @@ async def test_stream_connect_phase_429_usage_limit_transparent_failover(async_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_delivery", ["http_status", "sse_event"])
+async def test_stream_turn_rate_limit_fails_over_without_rate_limiting_account(
+    async_client, monkeypatch, failure_delivery
+):
+    """Upstream's per-account "Codex is at capacity" throttle moves the turn to
+    another account in either delivery form and does not bench the account."""
+    account_a_id = await _import_account(async_client, "acc_stream_turn_rl_a", "stream_turn_rl_a@example.com")
+    await _import_account(async_client, "acc_stream_turn_rl_b", "stream_turn_rl_b@example.com")
+    message = "Codex is at capacity, please try again later"
+    seen_account_ids: list[str | None] = []
+
+    async def fake_stream(payload, headers, access_token, account_id, base_url=None, raise_for_status=False):
+        seen_account_ids.append(account_id)
+        if account_id == "acc_stream_turn_rl_a":
+            if failure_delivery == "http_status":
+                raise ProxyResponseError(429, openai_error("turn_rate_limit_exceeded", message), failure_phase="status")
+            yield _sse_event(
+                {
+                    "type": "response.failed",
+                    "response": {"error": {"code": "turn_rate_limit_exceeded", "message": message}},
+                }
+            )
+            return
+        yield _success_sse_event("resp_stream_turn_rl_ok")
+
+    monkeypatch.setattr(proxy_module, "core_stream_responses", fake_stream)
+
+    payload = {"model": "gpt-5.1", "instructions": "hi", "input": [], "stream": True}
+    async with async_client.stream("POST", "/backend-api/codex/responses", json=payload) as resp:
+        assert resp.status_code == 200
+        events = _extract_events([line async for line in resp.aiter_lines() if line])
+
+    assert [e.get("type") for e in events if e.get("type") in ("response.completed", "response.failed")] == [
+        "response.completed"
+    ]
+    assert seen_account_ids[:2] == ["acc_stream_turn_rl_a", "acc_stream_turn_rl_b"]
+    async with SessionLocal() as session:
+        throttled = await session.get(Account, account_a_id)
+        assert throttled is not None
+        assert throttled.status == AccountStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_delivery", ["http_status", "sse_event"])
 async def test_stream_previsible_quota_failure_is_fail_closed_for_nonportable_replay(
     async_client,
     monkeypatch,

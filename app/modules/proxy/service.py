@@ -831,6 +831,10 @@ _ACCOUNT_RECOVERY_RETRY_CODES = frozenset(
         "insufficient_quota",
         "usage_not_included",
         "quota_exceeded",
+        # Per-account "Codex is at capacity" throttle: another account can take
+        # the turn, so a first-event frame with this code fails over like the
+        # HTTP-status form (classified retryable_transient in helpers.py).
+        "turn_rate_limit_exceeded",
         *PERMANENT_FAILURE_CODES.keys(),
     }
 )
@@ -877,6 +881,7 @@ _WEBSOCKET_TRANSPARENT_REPLAY_ERROR_CODES = frozenset(
         "quota_exceeded",
         "overloaded_error",
         "server_is_overloaded",
+        "turn_rate_limit_exceeded",
     }
 )
 _WEBSOCKET_AUTH_FAILURE_CODES = frozenset({"invalid_api_key", "invalid_authentication", "token_invalidated"})

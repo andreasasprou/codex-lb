@@ -10125,7 +10125,10 @@ def test_backend_responses_websocket_reconnects_after_account_health_failure(app
     )
 
 
-def test_backend_responses_websocket_transparently_retries_precreated_usage_limit_reached(app_instance, monkeypatch):
+@pytest.mark.parametrize("failure_code", ["usage_limit_reached", "turn_rate_limit_exceeded"])
+def test_backend_responses_websocket_transparently_retries_precreated_usage_limit_reached(
+    app_instance, monkeypatch, failure_code
+):
     first_upstream = _FakeUpstreamWebSocket(
         [
             _FakeUpstreamMessage(
@@ -10136,7 +10139,7 @@ def test_backend_responses_websocket_transparently_retries_precreated_usage_limi
                         "response": {
                             "id": "resp_ws_quota_fail",
                             "status": "failed",
-                            "error": {"code": "usage_limit_reached", "message": "usage limit reached"},
+                            "error": {"code": failure_code, "message": "usage limit reached"},
                             "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
                         },
                     },
@@ -10251,7 +10254,7 @@ def test_backend_responses_websocket_transparently_retries_precreated_usage_limi
 
     assert second_event["type"] == "response.completed"
     assert connect_models == ["gpt-5.1", "gpt-5.1"]
-    assert handled_error_codes == ["usage_limit_reached"]
+    assert handled_error_codes == [failure_code]
     assert len(first_upstream.sent_text) == 1
     assert len(second_upstream.sent_text) == 1
     assert _without_installation_metadata(json.loads(first_upstream.sent_text[0])) == _without_installation_metadata(
