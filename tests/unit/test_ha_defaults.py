@@ -14,5 +14,6 @@ def test_ring_stale_threshold_is_30_seconds() -> None:
     assert RING_STALE_THRESHOLD_SECONDS == 30
 
 
-def test_admission_wait_timeout_is_10_seconds() -> None:
-    assert ADMISSION_WAIT_TIMEOUT_SECONDS == 10.0
+def test_admission_wait_timeout_is_60_seconds() -> None:
+    # Local patch: upstream fixes 10 s; this deployment keeps 60 s.
+    assert ADMISSION_WAIT_TIMEOUT_SECONDS == 60.0

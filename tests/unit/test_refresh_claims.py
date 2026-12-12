@@ -281,7 +281,8 @@ def test_claim_ttl_covers_admission_wait_plus_twice_the_refresh_timeout(monkeypa
     # The claim is held across the refresh-admission wait AND the OAuth
     # exchange, so the fixed TTL must never drop below that floor.
     ttl = auth_manager_module._token_refresh_claim_ttl_seconds()
-    assert ttl == 30.0
+    # Local patch: the 60 s admission wait lifts the default TTL to 60 + 2 x 8.
+    assert ttl == 76.0
     assert ttl >= ADMISSION_WAIT_TIMEOUT_SECONDS + 2.0 * TOKEN_REFRESH_TIMEOUT_SECONDS
 
     # A raised admission wait lifts the TTL with it instead of leaving a

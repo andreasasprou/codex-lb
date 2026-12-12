@@ -22,7 +22,10 @@ COMPACT_RESPONSE_CREATE_LIMIT: Final[int] = 64
 # How long one gate acquisition may wait before the request is rejected with a
 # local-overload 429. Also the floor operand of the timeout invariants
 # (``app/core/timeout_invariants.py``) and of the token-refresh claim TTL.
-ADMISSION_WAIT_TIMEOUT_SECONDS: Final[float] = 10.0
+# Local patch: 60 s (upstream 10 s) keeps the admission wait this deployment
+# ran with via CODEX_LB_PROXY_ADMISSION_WAIT_TIMEOUT_SECONDS before 1.25 removed
+# that setting; the claim TTL derives from it (60 + 2 x 8 = 76 s).
+ADMISSION_WAIT_TIMEOUT_SECONDS: Final[float] = 60.0
 
 
 @dataclass(slots=True)
